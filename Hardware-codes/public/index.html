@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Checkpoint — Attendance Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0e161d; --surface: #141f28; --surface-alt: #1a2732; --border: #263644;
+      --text-primary: #e9eef2; --text-secondary: #8ea0ae; --accent: #e8a33d;
+      --accent-dim: #7a5a26; --success: #4cae7d; --danger: #e1584a;
+      --font-display: 'Sora', sans-serif; --font-body: 'Inter', sans-serif; --font-mono: 'JetBrains Mono', monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text-primary); font-family: var(--font-body); font-size: 14.5px; line-height: 1.5; }
+    .muted { color: var(--text-secondary); }
+    .app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+    .sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 24px 18px; display: flex; flex-direction: column; gap: 32px; }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-mark { color: var(--accent); display: flex; }
+    .brand-name { font-family: var(--font-display); font-weight: 700; font-size: 16px; letter-spacing: 0.2px;}
+    .nav { display: flex; flex-direction: column; gap: 4px; }
+    .nav-item { all: unset; cursor: pointer; padding: 10px 12px; border-radius: 8px; color: var(--text-secondary); font-size: 13.5px; font-weight: 500; }
+    .nav-item:hover { background: var(--surface-alt); color: var(--text-primary); }
+    .nav-item.is-active { background: var(--surface-alt); color: var(--text-primary); box-shadow: inset 2px 0 0 var(--accent); }
+    .device-pill { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: 20px; font-size: 12px; color: var(--text-secondary); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-secondary); }
+    .device-pill.online .dot { background: var(--success); box-shadow: 0 0 6px var(--success); }
+    .device-pill.offline .dot { background: var(--danger); }
+    .main { padding: 36px 44px; max-width: 980px; }
+    .view { display: none; } .view.is-active { display: block; }
+    .view-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 24px; }
+    .view-header h1 { font-family: var(--font-display); font-size: 24px; margin: 0 0 4px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 20px; }
+    
+    .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 24px; }
+    .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; display: flex; flex-direction: column; gap: 8px;}
+    .stat-title { font-size: 13px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px;}
+    .stat-value { font-size: 38px; font-family: var(--font-display); font-weight: 700; color: var(--text-primary); }
+    
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 12px; color: var(--text-secondary); }
+    .field input, .field select { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; color: var(--text-primary); font-size: 13.5px; }
+    .btn { border: none; border-radius: 8px; padding: 10px 16px; font-size: 13.5px; font-weight: 600; cursor: pointer; font-family: var(--font-body); }
+    .btn-primary { background: var(--accent); color: #211405; }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-ghost { background: transparent; color: var(--text-secondary); border: 1px solid var(--border); }
+    .btn-ghost:hover { color: var(--text-primary); border-color: var(--text-secondary); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { filter: brightness(1.08); }
+    .action-row { display: flex; gap: 12px; margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th { text-align: left; font-size: 11px; text-transform: uppercase; color: var(--text-secondary); padding: 12px 20px; border-bottom: 1px solid var(--border); }
+    td { padding: 13px 20px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+    .empty-row { text-align: center; padding: 28px; }
+    .mono { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary); }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; }
+    .badge-done { background: rgba(76,174,125,0.15); color: var(--success); }
+    .badge-out { background: rgba(225,88,74,0.15); color: var(--danger); }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(5,9,12,0.72); display: none; align-items: center; justify-content: center; z-index: 50; }
+    .modal-backdrop.is-open { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 36px 40px; width: 340px; }
+    .modal.modal-form { width: 480px; }
+    .modal h3 { font-family: var(--font-display); margin: 4px 0 18px; font-size: 17px; text-align: center; }
+    .modal p { margin: 0 0 18px; font-size: 13px; text-align: center; }
+    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; row-gap: 20px; column-gap: 16px; }
+    .modal-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 12px; margin-top: 12px; }
+    .scan-ring { width: 84px; height: 84px; margin: 0 auto 18px; border-radius: 50%; border: 1.5px solid var(--accent-dim); display: flex; align-items: center; justify-content: center; animation: pulse 1.8s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(232,163,61,0.28); } 50% { box-shadow: 0 0 0 10px rgba(232,163,61,0); } }
+    .scan-ring.success { border-color: var(--success); animation: none; }
+    .scan-ring.failed { border-color: var(--danger); animation: none; }
+  </style>
+</head>
+<body>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" width="22" height="22">
+          <path d="M12 2 L21 6 V12 C21 17 17 20.5 12 22 C7 20.5 3 17 3 12 V6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M8 12.5 L10.7 15 L16 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">Checkpoint</div>
+        <div class="brand-sub">Attendance Console</div>
+      </div>
+    </div>
+    
+    <nav class="nav">
+      <button class="nav-item is-active" data-view="dashboard">Dashboard</button>
+      <button class="nav-item" data-view="persons">Manage People</button>
+      <button class="nav-item" data-view="allstudents">All Students</button>
+      <button class="nav-item" data-view="attendance">Attendance Log</button>
+      <button class="nav-item" data-view="dailysummary">Daily Summary</button>
+    </nav>
+
+    <div class="device-pill" id="devicePill">
+      <span class="dot"></span><span id="deviceStatusText">Connecting...</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    
+    <!-- DASHBOARD VIEW -->
+    <section id="view-dashboard" class="view is-active">
+      <header class="view-header"><div><h1>Dashboard</h1><p class="muted">Live overview of your biometric system.</p></div></header>
+      
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-title">Total Enrolled</div>
+          <div class="stat-value" id="dashTotalStudents">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Today's Scans</div>
+          <div class="stat-value" style="font-size: 26px; padding-top: 5px;">
+            <span id="dashTodayIn" style="color: var(--success); font-family: var(--font-display); font-size: 32px; font-weight: 700;">0</span> <span style="font-size: 13px; color: var(--text-secondary); margin-right: 10px;">IN</span>
+            <span id="dashTodayOut" style="color: var(--danger); font-family: var(--font-display); font-size: 32px; font-weight: 700;">0</span> <span style="font-size: 13px; color: var(--text-secondary);">OUT</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Hardware Status</div>
+          <div class="stat-value" id="dashHardwareStatus" style="color: var(--danger); font-size: 24px; padding-top:10px;">Offline</div>
+          <button id="btnResetWifi" class="btn btn-ghost" style="margin-top: 10px; font-size: 11px; padding: 6px; border-color: var(--danger); color: var(--danger);">Reset Device WiFi</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Recent Activity</th><th>Method</th><th>Timestamp</th><th>Status</th></tr></thead>
+          <tbody id="dashRecentActivity">
+            <tr><td colspan="4" class="muted empty-row">Loading from Python Backend...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PEOPLE VIEW -->
+    <section id="view-persons" class="view">
+      <header class="view-header"><div><h1>Manage People</h1><p class="muted">Send MQTT commands to the hardware SD card.</p></div></header>
+      <div class="action-row">
+        <button class="btn btn-primary" id="openEnrollStudent">+ Enroll New Student (Card + Fingerprint)</button>
+        <button class="btn btn-ghost" id="openAddStudent">Add Data Only</button>
+        <button class="btn btn-ghost" id="openUpdateStudent">Update Details or Hardware</button>
+        <button class="btn btn-ghost" id="openDeleteStudent" style="color:var(--danger); border-color:var(--danger)">Delete Data Only</button>
+      </div>
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Notice</th></tr></thead>
+          <tbody><tr><td class="muted empty-row">Use the buttons above to manage the SD Card database remotely.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ALL STUDENTS VIEW -->
+    <section id="view-allstudents" class="view">
+      <header class="view-header"><div><h1>All Students</h1><p class="muted">Live read-only list synced from Backend.</p></div></header>
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Name</th><th>ID</th><th>Department</th><th>Hardware Synced</th></tr></thead>
+          <tbody id="allStudentsTable">
+            <tr><td colspan="4" class="muted empty-row">Loading from Python Backend...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ATTENDANCE VIEW -->
+    <section id="view-attendance" class="view">
+      <header class="view-header"><div><h1>Attendance Log</h1><p class="muted">Full history of live scans synced from Backend.</p></div></header>
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Student Name</th><th>Roll ID</th><th>Department</th><th>Method</th><th>Time</th><th>Status</th></tr></thead>
+          <tbody id="attendanceTable">
+            <tr><td colspan="6" class="muted empty-row">Loading from Python Backend...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- DAILY SUMMARY VIEW -->
+    <section id="view-dailysummary" class="view">
+      <header class="view-header">
+        <div><h1>Daily Summary Log</h1><p class="muted">Total IN and OUT counts grouped by calendar day.</p></div>
+      </header>
+      <div class="card table-card">
+        <table>
+          <thead><tr><th>Date</th><th>Total IN</th><th>Total OUT</th></tr></thead>
+          <tbody id="dailySummaryTable">
+            <tr><td colspan="3" class="muted empty-row">Loading from Python Backend...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Modals -->
+<div id="addModal" class="modal-backdrop"><div class="modal modal-form"><h3>Add Student Data</h3><form id="addStudentForm" class="modal-grid"><div class="field"><label>Full name</label><input name="name" required /></div><div class="field"><label>Student ID</label><input name="id" required /></div><div class="field"><label>Department</label><input name="dept" required /></div><div class="modal-actions"><button type="button" class="btn btn-ghost" onclick="closeModal('addModal')">Cancel</button><button type="submit" class="btn btn-primary">Send via MQTT</button></div></form></div></div>
+
+<div id="enrollModal" class="modal-backdrop"><div class="modal modal-form"><h3>Enroll Hardware (Card + Fingerprint)</h3><form id="enrollStudentForm" class="modal-grid"><div class="field"><label>Full name</label><input name="name" required /></div><div class="field"><label>Student ID</label><input name="id" required /></div><div class="field"><label>Department</label><input name="dept" required /></div><div class="modal-actions"><button type="button" class="btn btn-ghost" onclick="closeModal('enrollModal')">Cancel</button><button type="submit" class="btn btn-primary">Start Device Scan</button></div></form></div></div>
+
+<div id="updateModal" class="modal-backdrop">
+  <div class="modal modal-form">
+    <h3>Update Student Data</h3>
+    <form id="updateStudentForm" class="modal-grid">
+      <div class="field" style="grid-column: 1 / -1;">
+        <label>What do you want to update?</label>
+        <select id="updateTypeSelect" required>
+          <option value="details">Text Details Only (Name/Dept)</option>
+          <option value="hardware">Hardware Re-Enroll (Overwrite Fingerprint & Card)</option>
+        </select>
+        <p class="muted" style="font-size: 11px; text-align: left; margin: 5px 0 0;" id="updateHelpText">Updates text on dashboard and SD card.</p>
+      </div>
+      <div class="field"><label>Student ID (Required to find them)</label><input name="id" required /></div>
+      <div class="field"><label>Name</label><input name="name" id="updName" required /></div>
+      <div class="field"><label>Department</label><input name="dept" id="updDept" required /></div>
+      <div class="modal-actions" style="grid-column: 1 / -1;">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('updateModal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Proceed</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="deleteModal" class="modal-backdrop">
+  <div class="modal modal-form">
+    <h3>Delete Student Data</h3>
+    <form id="deleteStudentForm" class="modal-grid" style="grid-template-columns: 1fr;">
+      <div class="field">
+        <label>Student ID to delete</label>
+        <input name="id" required />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" onclick="closeModal('deleteModal')">Cancel</button>
+        <button type="submit" class="btn btn-danger">Delete via MQTT</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="scanModal" class="modal-backdrop"><div class="modal"><div class="scan-ring" id="scanRing"><div class="scan-ring-core" id="scanIcon"><svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 2 L21 6 V12 C21 17 17 20.5 12 22 C7 20.5 3 17 3 12 V6 Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></div></div><h3 id="scanTitle">Waiting for device…</h3><p class="muted" id="scanSubtitle">Check the ESP32 screen for instructions.</p><button class="btn btn-ghost" onclick="closeModal('scanModal')" style="margin-top:15px; width:100%">Close</button></div></div>
+
+<script>
+// ---------- UI Logic ----------
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item, .view').forEach(el => el.classList.remove('is-active'));
+    btn.classList.add('is-active');
+    document.getElementById('view-' + btn.dataset.view).classList.add('is-active');
+  });
+});
+function openModal(id) { document.getElementById(id).classList.add('is-open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('is-open'); }
+document.getElementById('openAddStudent').onclick = () => openModal('addModal');
+document.getElementById('openEnrollStudent').onclick = () => openModal('enrollModal');
+document.getElementById('openUpdateStudent').onclick = () => openModal('updateModal');
+document.getElementById('openDeleteStudent').onclick = () => openModal('deleteModal');
+
+document.getElementById('updateTypeSelect').addEventListener('change', function() {
+    const helpText = document.getElementById('updateHelpText');
+    if(this.value === 'details') {
+        helpText.textContent = "Updates text on dashboard and SD card.";
+    } else {
+        helpText.textContent = "Will trigger the hardware scanner to overwrite previous biometric data.";
+    }
+});
+
+// ==========================================
+// 1. SECURE BACKEND INTEGRATION (PYTHON API)
+// ==========================================
+async function loadDataFromBackend() {
+  try {
+    const resStudents = await fetch('http://localhost:5000/api/students');
+    let students = await resStudents.json();
+    
+    document.getElementById('dashTotalStudents').textContent = Array.isArray(students) ? students.length : 0;
+    
+    const aTable = document.getElementById('allStudentsTable');
+    if (!Array.isArray(students) || students.length === 0) {
+      aTable.innerHTML = `<tr><td colspan="4" class="muted empty-row">No students found in database.</td></tr>`;
+    } else {
+      // --> NEW: Sorting Logic (Active on top, Removed on bottom) <--
+      students.sort((a, b) => {
+        let aIsRemoved = a.hardware_synced === 'Removed' ? 1 : 0;
+        let bIsRemoved = b.hardware_synced === 'Removed' ? 1 : 0;
+        return aIsRemoved - bIsRemoved;
+      });
+
+      aTable.innerHTML = students.map(s => {
+        // <-- Dynamically check the hardware_synced status -->
+        let syncBadge = '<span class="badge badge-done">Yes</span>';
+        if (s.hardware_synced === 'Removed') {
+          syncBadge = '<span class="badge badge-out">Removed</span>';
+        }
+
+        return `
+        <tr>
+          <td><strong>${s.name || '—'}</strong></td>
+          <td class="mono">${s.id || '—'}</td>
+          <td>${s.dept || '—'}</td>
+          <td>${syncBadge}</td>
+        </tr>
+      `}).join('');
+    }
+
+    const resAttendance = await fetch('http://localhost:5000/api/attendance');
+    const recordsRaw = await resAttendance.json();
+    const records = Array.isArray(recordsRaw) ? recordsRaw.reverse() : [];
+
+    const now = new Date();
+    const todayStr = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
+    
+    let todayIn = 0;
+    let todayOut = 0;
+    const dailySummary = {};
+
+    const dashTable = document.getElementById('dashRecentActivity');
+    const mainTable = document.getElementById('attendanceTable');
+    const summaryTable = document.getElementById('dailySummaryTable');
+
+    if (records.length === 0) {
+      dashTable.innerHTML = `<tr><td colspan="4" class="muted empty-row">No scans yet.</td></tr>`;
+      mainTable.innerHTML = `<tr><td colspan="6" class="muted empty-row">No scans yet.</td></tr>`;
+      summaryTable.innerHTML = `<tr><td colspan="3" class="muted empty-row">No history available.</td></tr>`;
+    } else {
+      mainTable.innerHTML = records.map(r => {
+        const datePart = r.timestamp ? r.timestamp.split(' ')[0] : 'Unknown';
+        
+        if (datePart === todayStr) {
+            if (r.status === 'IN') todayIn++;
+            if (r.status === 'OUT') todayOut++;
+        }
+
+        if (datePart !== 'Unknown') {
+            if (!dailySummary[datePart]) dailySummary[datePart] = { in: 0, out: 0 };
+            if (r.status === 'IN') dailySummary[datePart].in++;
+            if (r.status === 'OUT') dailySummary[datePart].out++;
+        }
+
+        let statusBadge = r.status === "IN" ? `<span class="badge badge-done">CHECK IN</span>` : `<span class="badge badge-out">CHECK OUT</span>`;
+        return `<tr>
+          <td><strong>${r.name || 'Unknown'}</strong></td>
+          <td class="mono">${r.id || '—'}</td>
+          <td>${r.dept || '—'}</td>
+          <td>${r.method || '—'}</td>
+          <td class="mono">${r.timestamp || '—'}</td>
+          <td>${statusBadge}</td>
+        </tr>`;
+      }).join('');
+
+      dashTable.innerHTML = records.slice(0, 5).map(r => {
+        let statusBadge = r.status === "IN" ? `<span class="badge badge-done">IN</span>` : `<span class="badge badge-out">OUT</span>`;
+        return `<tr>
+          <td><strong>${r.name || 'Unknown'}</strong></td>
+          <td>${r.method || '—'}</td>
+          <td class="mono">${r.timestamp || '—'}</td>
+          <td>${statusBadge}</td>
+        </tr>`;
+      }).join('');
+
+      const summaryKeys = Object.keys(dailySummary).sort((a, b) => {
+        const [d1, m1, y1] = a.split('-'); const [d2, m2, y2] = b.split('-');
+        return new Date(`${y2}-${m2}-${d2}`) - new Date(`${y1}-${m1}-${d1}`);
+      });
+
+      if (summaryKeys.length > 0) {
+        summaryTable.innerHTML = summaryKeys.map(dateKey => {
+            const stats = dailySummary[dateKey];
+            return `<tr>
+                <td class="mono"><strong>${dateKey}</strong></td>
+                <td style="color: var(--success); font-weight: 600;">${stats.in}</td>
+                <td style="color: var(--danger); font-weight: 600;">${stats.out}</td>
+            </tr>`;
+        }).join('');
+      }
+    }
+
+    document.getElementById('dashTodayIn').textContent = todayIn;
+    document.getElementById('dashTodayOut').textContent = todayOut;
+
+  } catch (err) {
+    console.error("Failed to fetch from Python Backend:", err);
+  }
+}
+
+loadDataFromBackend();
+setInterval(loadDataFromBackend, 3000);
+
+// ==========================================
+// 2. MQTT INTEGRATION (HARDWARE TRIGGERS)
+// ==========================================
+const mqttClient = mqtt.connect('wss://2ddafabea5954167af1f8db5c2df1d07.s1.eu.hivemq.cloud:8884/mqtt', {
+  username: 'titussol',
+  password: 'titussol2026',
+  clientId: 'web-console-' + Math.random().toString(16).substr(2, 8)
+});
+
+let heartbeatTimer = null;
+
+mqttClient.on('connect', () => {
+  document.getElementById('devicePill').classList.add('online');
+  document.getElementById('deviceStatusText').textContent = 'MQTT Connected';
+  mqttClient.subscribe('titus/attendance/enroll/status');
+  mqttClient.subscribe('titus/attendance/heartbeat'); 
+});
+
+document.getElementById('btnResetWifi').addEventListener('click', () => {
+  const confirmReset = confirm("Are you sure? This will disconnect the device from its current network and force it into Setup Mode.");
+  if (confirmReset) {
+    mqttClient.publish('titus/attendance/wifi/reset', JSON.stringify({ action: "reset" }));
+    alert("Reset command sent! Check the ESP32 screen.");
+  }
+});
+
+document.getElementById('addStudentForm').onsubmit = (e) => {
+  e.preventDefault();
+  const payload = { name: e.target.name.value, id: e.target.id.value, dept: e.target.dept.value };
+  mqttClient.publish('titus/attendance/students/add', JSON.stringify(payload));
+  e.target.reset(); closeModal('addModal');
+};
+
+document.getElementById('updateStudentForm').onsubmit = (e) => {
+  e.preventDefault();
+  const updateType = document.getElementById('updateTypeSelect').value;
+  const payload = { id: e.target.id.value, name: e.target.name.value, dept: e.target.dept.value };
+
+  if (updateType === 'details') {
+      mqttClient.publish('titus/attendance/students/update', JSON.stringify(payload));
+      alert("Text Details updated! Will refresh on screen shortly.");
+  } else if (updateType === 'hardware') {
+      mqttClient.publish('titus/attendance/students/enroll', JSON.stringify(payload));
+      document.getElementById('scanTitle').textContent = 'Device is ready';
+      document.getElementById('scanSubtitle').textContent = 'Please scan NEW RFID card, then NEW fingerprint.';
+      document.getElementById('scanRing').className = 'scan-ring';
+      openModal('scanModal');
+  }
+  e.target.reset(); closeModal('updateModal');
+};
+
+document.getElementById('deleteStudentForm').onsubmit = (e) => {
+  e.preventDefault();
+  mqttClient.publish('titus/attendance/students/delete', JSON.stringify({ id: e.target.id.value }));
+  e.target.reset(); closeModal('deleteModal');
+};
+
+document.getElementById('enrollStudentForm').onsubmit = (e) => {
+  e.preventDefault();
+  const payload = { name: e.target.name.value, id: e.target.id.value, dept: e.target.dept.value };
+  mqttClient.publish('titus/attendance/students/enroll', JSON.stringify(payload));
+  e.target.reset(); closeModal('enrollModal');
+  
+  const ring = document.getElementById('scanRing');
+  ring.className = 'scan-ring';
+  document.getElementById('scanTitle').textContent = 'Device is ready';
+  document.getElementById('scanSubtitle').textContent = 'Please scan RFID card, then fingerprint.';
+  openModal('scanModal');
+};
+
+mqttClient.on('message', (topic, message) => {
+  const data = JSON.parse(message.toString());
+  
+  if (topic === 'titus/attendance/heartbeat') {
+      const hStatus = document.getElementById('dashHardwareStatus');
+      hStatus.textContent = "Online";
+      hStatus.style.color = "var(--success)";
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = setTimeout(() => {
+          hStatus.textContent = "Offline";
+          hStatus.style.color = "var(--danger)";
+      }, 15000);
+  }
+
+  if (topic === 'titus/attendance/enroll/status') {
+    const title = document.getElementById('scanTitle');
+    const subtitle = document.getElementById('scanSubtitle');
+    const ring = document.getElementById('scanRing');
+
+    if (data.status === 'card_captured') {
+      title.textContent = 'Card Captured!';
+      subtitle.textContent = 'Now place fingerprint on sensor twice.';
+    } else if (data.status === 'fingerprint_captured') {
+      title.textContent = 'Fingerprint Captured!';
+      subtitle.textContent = 'Saving to database...';
+    } else if (data.status === 'success') {
+      title.textContent = 'Enrollment Complete!';
+      subtitle.textContent = 'Student has been saved successfully.';
+      ring.className = 'scan-ring success';
+    } else if (data.status === 'timeout' || data.status === 'error') {
+      title.textContent = 'Enrollment Failed';
+      subtitle.textContent = data.reason || 'Process timed out.';
+      ring.className = 'scan-ring failed';
+    }
+  }
+});
+</script>
+</body>
+</html>
